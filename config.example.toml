@@ -1,0 +1,17 @@
+# Copy this file to config.toml and edit it. config.toml is ignored by git, so
+# the real token does not end up in the repository.
+
+# Required. The shared secret that every client must send when it joins.
+# Generate one with: python -c "import secrets; print(secrets.token_urlsafe(32))"
+token = ""
+
+# The address and port to listen on. Use "0.0.0.0" to accept connections from
+# other machines.
+host = "127.0.0.1"
+port = 8765
+
+# How long a new connection has to send its join message before it is closed.
+join_timeout_seconds = 10.0
+
+# The largest message that a client may send, in bytes.
+max_message_bytes = 65536
