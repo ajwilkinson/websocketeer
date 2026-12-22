@@ -1,6 +1,6 @@
 """The wire format: null-terminated strings packed into websocket text messages.
 
-Client to server, first message:    token NUL name NUL channel NUL
+Client to server, first message:    name NUL channel NUL
 Client to server, later messages:   data NUL
 Server to client:                   sender name NUL data NUL
 
@@ -8,7 +8,7 @@ There is no length prefix because websockets already deliver whole messages, so
 a receiver always knows where a block starts and ends.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 TERMINATOR = "\0"
 
@@ -21,7 +21,6 @@ class ProtocolError(Exception):
 class JoinRequest:
     """The first message on every connection."""
 
-    token: str = field(repr=False)
     client_name: str
     channel_name: str
 
@@ -52,7 +51,7 @@ def decode_strings(block: str, expected_count: int) -> list[str]:
 
 def decode_join_request(block: str) -> JoinRequest:
     """Unpack the first message that a client sends."""
-    token, client_name, channel_name = decode_strings(block, expected_count=3)
+    client_name, channel_name = decode_strings(block, expected_count=2)
 
     if not client_name:
         raise ProtocolError("Client name must not be empty")
@@ -60,7 +59,7 @@ def decode_join_request(block: str) -> JoinRequest:
     if not channel_name:
         raise ProtocolError("Channel name must not be empty")
 
-    return JoinRequest(token, client_name, channel_name)
+    return JoinRequest(client_name, channel_name)
 
 
 def decode_data(block: str) -> str:

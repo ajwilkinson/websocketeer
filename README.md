@@ -2,8 +2,8 @@
 
 A simple websocket multiplexer supporting multiple channels.
 
-A client connects and sends the shared token, its name and a channel name. The
-channel is created if it does not exist yet. After that, every string the client
+A client connects with the shared token, then sends its name and a channel name.
+The channel is created if it does not exist yet. After that, every string the client
 sends is relayed to all the other clients in the same channel, together with the
 sender's name.
 
@@ -23,7 +23,7 @@ pip install .
 ## Configure
 
 Copy the example file, then set `token` in it. The server refuses to start
-without a token.
+without a token. It can contain ASCII letters, digits and symbols, but no spaces.
 
 ```sh
 cp config.example.toml config.toml
@@ -74,29 +74,46 @@ docker run --rm -p 8765:8765 -e WEBSOCKETEER_TOKEN="your token" websocketeer
 
 ## Protocol
 
-All messages are websocket **text** messages. Each holds one or more UTF-8
-strings, and every string is followed by a null character (`\0`).
+Every client sends the shared token in a header on its connection request:
 
-| Direction                         | Content                      |
-| --------------------------------- | ---------------------------- |
-| Client to server, first message   | `token\0` `name\0` `channel\0` |
-| Client to server, after that      | `data\0`                     |
+```
+Authorization: Bearer <token>
+```
+
+If the token is missing or wrong, the server answers `401 Unauthorized` and the
+websocket is never opened. Browsers cannot set this header, so the server is
+meant for other kinds of client.
+
+After connecting, all messages are websocket **text** messages. Each holds one or
+more UTF-8 strings, and every string is followed by a null character (`\0`).
+
+| Direction                             | Content                  |
+| ------------------------------------- | ------------------------ |
+| Client to server, first message       | `name\0` `channel\0`     |
+| Client to server, after that          | `data\0`                 |
 | Server to the channel's other clients | `sender name\0` `data\0` |
 
-For example, in JavaScript:
+For example, in Python:
 
-```js
-const socket = new WebSocket("ws://127.0.0.1:8765");
+```python
+import asyncio
 
-socket.onopen = () => {
-  socket.send("your token\0alice\0lobby\0");
-  socket.send("hello\0");
-};
+from websockets.asyncio.client import connect
 
-socket.onmessage = (event) => {
-  const [sender, data] = event.data.split("\0");
-  console.log(`${sender}: ${data}`);
-};
+
+async def main():
+    headers = {"Authorization": "Bearer your-token"}
+
+    async with connect("ws://127.0.0.1:8765", additional_headers=headers) as socket:
+        await socket.send("alice\0lobby\0")
+        await socket.send("hello\0")
+
+        async for message in socket:
+            sender, data, _ = message.split("\0")
+            print(f"{sender}: {data}")
+
+
+asyncio.run(main())
 ```
 
 Some details to know when writing a client:
@@ -105,18 +122,18 @@ Some details to know when writing a client:
   so a receiver always knows where the block ends. A prefix would only be needed
   over a raw stream such as TCP, or if strings could contain null characters.
 - **A string cannot contain a null character**, because it marks the end.
-- **A successful join has no reply.** A failed one closes the connection.
+- **A successful join has no reply.** A malformed one closes the connection.
 - **Names are not unique or verified.** Any client that has the token can use any
   name.
 - **Messages are not stored.** A client receives only what is sent while it is
   connected. A channel disappears when its last client leaves.
 
-The server closes the connection when something is wrong:
+The server closes the connection when something goes wrong later:
 
 | Close code | Reason                                               |
 | ---------- | ---------------------------------------------------- |
 | `1007`     | The message does not follow the format above         |
-| `1008`     | The token is wrong, or the client did not join in time |
+| `1008`     | The client did not join in time                      |
 | `1009`     | The message is larger than `max_message_bytes`       |
 
 ## Deployment

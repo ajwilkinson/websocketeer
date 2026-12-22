@@ -11,7 +11,7 @@ import os
 import sys
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import WebSocketException
 
 from websocketeer.protocol import decode_strings, encode_strings
 
@@ -28,9 +28,11 @@ async def send_typed_lines(connection: ClientConnection) -> None:
 
 
 async def chat(url: str, token: str, name: str, channel: str) -> None:
-    async with connect(url) as connection:
-        await connection.send(encode_strings(token, name, channel))
-        print(f"Connecting to channel '{channel}'. Press Ctrl+C to quit.", flush=True)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with connect(url, additional_headers=headers) as connection:
+        await connection.send(encode_strings(name, channel))
+        print(f"Joined channel '{channel}'. Press Ctrl+C to quit.", flush=True)
 
         receiving = asyncio.create_task(print_incoming_messages(connection))
         sending = asyncio.create_task(send_typed_lines(connection))
@@ -62,7 +64,7 @@ def main() -> None:
         asyncio.run(chat(arguments.url, token, arguments.name, arguments.channel))
     except KeyboardInterrupt:
         pass
-    except (ConnectionClosed, OSError) as error:
+    except (WebSocketException, OSError) as error:
         # The input thread may still be waiting for a line, so exit without it.
         print(f"Disconnected: {error}", file=sys.stderr, flush=True)
         os._exit(1)

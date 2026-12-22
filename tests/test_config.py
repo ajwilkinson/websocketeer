@@ -45,6 +45,8 @@ def test_token_is_hidden_when_the_config_is_printed():
     [
         "",
         'token = ""',
+        'token = "has space"',
+        'token = "wröng"',
         'token = "secret"\nprot = 9000',
         'token = "secret"\nport = "abc"',
         'token = "secret"\nport = 70000',

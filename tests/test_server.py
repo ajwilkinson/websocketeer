@@ -6,12 +6,13 @@ from contextlib import asynccontextmanager
 
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from websocketeer.config import Config
 from websocketeer.server import ChannelServer
 
 TOKEN = "test-token"
+AUTHORIZED = {"Authorization": f"Bearer {TOKEN}"}
 
 
 class RunningServer:
@@ -28,8 +29,8 @@ class RunningServer:
         """Connect a client and wait until the server has added it."""
         count_before = len(self.server.channels.members(channel))
 
-        async with connect(self.url) as connection:
-            await connection.send(f"{TOKEN}\0{name}\0{channel}\0")
+        async with connect(self.url, additional_headers=AUTHORIZED) as connection:
+            await connection.send(f"{name}\0{channel}\0")
             await self.wait_for_member_count(channel, count_before + 1)
             yield connection
 
@@ -128,17 +129,48 @@ async def test_channel_survives_a_client_leaving(running_server):
         assert await receive(bob) == "alice\0still here\0"
 
 
-@pytest.mark.parametrize("token", ["", "wrong", TOKEN + "x", "wröng"])
-async def test_invalid_token_is_rejected(running_server, token):
-    async with connect(running_server.url) as connection:
-        await connection.send(f"{token}\0alice\0lobby\0")
-        assert await wait_for_close(connection) == (1008, "Invalid token")
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [],
+        [("Authorization", "")],
+        [("Authorization", TOKEN)],
+        [("Authorization", "Bearer")],
+        [("Authorization", "Bearer wrong")],
+        [("Authorization", f"Bearer {TOKEN}x")],
+        [("Authorization", f"Basic {TOKEN}")],
+        [("Authorization", f"Bearer {TOKEN}"), ("Authorization", "Bearer wrong")],
+    ],
+)
+async def test_connection_without_the_token_is_refused(running_server, headers):
+    with pytest.raises(InvalidStatus) as raised:
+        await connect(running_server.url, additional_headers=headers)
 
-    assert running_server.server.channels.channel_names() == set()
+    assert raised.value.response.status_code == 401
+
+
+async def test_token_with_non_ascii_bytes_is_refused(running_server):
+    reader, writer = await asyncio.open_connection("127.0.0.1", running_server.port)
+    writer.write(
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+        b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+        b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        b"Authorization: Bearer \xff\xfe\r\n\r\n"
+    )
+
+    async with asyncio.timeout(2):
+        status_line = await reader.readline()
+
+    writer.close()
+    await writer.wait_closed()
+    assert status_line == b"HTTP/1.1 401 Unauthorized\r\n"
 
 
 async def test_client_that_never_joins_is_disconnected(running_server):
-    async with connect(running_server.url) as connection:
+    async with connect(
+        running_server.url,
+        additional_headers=AUTHORIZED,
+    ) as connection:
         assert await wait_for_close(connection) == (1008, "Join timed out")
 
 

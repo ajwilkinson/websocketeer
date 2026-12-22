@@ -1,7 +1,8 @@
 # Copy this file to config.toml and edit it. config.toml is ignored by git, so
 # the real token does not end up in the repository.
 
-# Required. The shared secret that every client must send when it joins.
+# Required. The shared secret that every client must send when it
+# connects. It can contain ASCII letters, digits and symbols, but no spaces.
 # Generate one with: python -c "import secrets; print(secrets.token_urlsafe(32))"
 token = ""
 

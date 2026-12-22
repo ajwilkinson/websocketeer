@@ -38,20 +38,57 @@ class ChannelServer:
             self._handle_connection,
             self._config.host,
             self._config.port,
-            process_request=_answer_health_check,
+            process_request=self._screen_request,
             max_size=self._config.max_message_bytes,
+        )
+
+    def _screen_request(
+        self,
+        connection: ServerConnection,
+        request: Request,
+    ) -> Response | None:
+        """Decide what to do with a request before it becomes a websocket.
+
+        Returning a response ends the request there, and returning None lets it
+        continue.
+        """
+        if request.path == HEALTH_CHECK_PATH:
+            return connection.respond(HTTPStatus.OK, "OK\n")
+
+        if not self._is_authorized(request):
+            logger.warning("Rejected %s: invalid token", connection.remote_address)
+            response = connection.respond(
+                HTTPStatus.UNAUTHORIZED,
+                "Missing or invalid token\n",
+            )
+            response.headers["WWW-Authenticate"] = "Bearer"
+            return response
+
+        return None
+
+    def _is_authorized(self, request: Request) -> bool:
+        """Check for the header "Authorization: Bearer <token>"."""
+        header_values = request.headers.get_all("Authorization")
+
+        if len(header_values) != 1:
+            return False
+
+        scheme, _, token = header_values[0].partition(" ")
+
+        if scheme.lower() != "bearer":
+            return False
+
+        # compare_digest takes the same time wherever the first difference is, so
+        # response times do not reveal how much of a guessed token was right.
+        return hmac.compare_digest(
+            token.encode(errors="surrogateescape"),
+            self._config.token.encode(),
         )
 
     async def _handle_connection(self, connection: ServerConnection) -> None:
         """Look after one client from its first message until it disconnects."""
         try:
             request = await self._receive_join_request(connection)
-
-            if not self._is_token_valid(request.token):
-                logger.warning("Rejected %s: invalid token", connection.remote_address)
-                await connection.close(CloseCode.POLICY_VIOLATION, "Invalid token")
-                return
-
             await self._relay_messages(connection, request)
 
         except TimeoutError:
@@ -70,11 +107,6 @@ class ChannelServer:
             message = await connection.recv()
 
         return decode_join_request(_require_text(message))
-
-    def _is_token_valid(self, token: str) -> bool:
-        # compare_digest takes the same time wherever the first difference is, so
-        # response times do not reveal how much of a guessed token was right.
-        return hmac.compare_digest(token.encode(), self._config.token.encode())
 
     async def _relay_messages(
         self,
@@ -111,14 +143,3 @@ def _require_text(message: str | bytes) -> str:
         raise ProtocolError("Messages must be text, not binary")
 
     return message
-
-
-def _answer_health_check(
-    connection: ServerConnection,
-    request: Request,
-) -> Response | None:
-    """Answer load balancer health checks, and let websocket requests through."""
-    if request.path == HEALTH_CHECK_PATH:
-        return connection.respond(HTTPStatus.OK, "OK\n")
-
-    return None

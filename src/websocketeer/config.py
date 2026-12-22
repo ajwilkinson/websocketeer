@@ -1,6 +1,7 @@
 """Loads the server's settings from a TOML file and environment variables."""
 
 import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -81,8 +82,12 @@ def _convert(name: str, value: Any, expected_type: type) -> Any:
 
 
 def _validate(config: Config) -> None:
-    if "\0" in config.token:
-        raise ConfigError("Setting 'token' must not contain a null character")
+    # Clients send the token in an HTTP header, which limits what it can contain.
+    if not re.fullmatch(r"[!-~]+", config.token):
+        raise ConfigError(
+            "Setting 'token' must contain only ASCII letters, digits and symbols, "
+            "without spaces"
+        )
 
     if not 0 <= config.port <= 65535:
         raise ConfigError("Setting 'port' must be between 0 and 65535")
